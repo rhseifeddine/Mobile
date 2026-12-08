@@ -3055,7 +3055,7 @@ KV_BUILDER = '''
 <HistoryRecycleItem>:
     orientation: "vertical"
     size_hint_y: None
-    height: dp(118)
+    height: dp(122)
     padding: [dp(12), dp(10)]
     spacing: dp(6)
     radius: [14]
@@ -3140,8 +3140,9 @@ KV_BUILDER = '''
     MDBoxLayout:
         orientation: "horizontal"
         size_hint_y: None
-        height: dp(22) if (root.text_date or root.text_amount) else 0
+        height: dp(26) if (root.text_date or root.text_amount) else 0
         opacity: 1 if (root.text_date or root.text_amount) else 0
+        spacing: dp(8)
 
         MDLabel:
             text: root.text_date
@@ -3150,7 +3151,11 @@ KV_BUILDER = '''
             theme_text_color: "Hint"
             halign: "left"
             valign: "center"
-            size_hint_x: 0.45
+            max_lines: 1
+            shorten: True
+            shorten_from: "right"
+            text_size: self.size
+            size_hint_x: 1
             font_name: 'ArabicFont'
 
         MDLabel:
@@ -3161,14 +3166,16 @@ KV_BUILDER = '''
             text_color: root.icon_color
             halign: "right"
             valign: "center"
-            font_size: "16sp"
-            size_hint_x: 0.55
+            font_size: "15.5sp"
+            max_lines: 1
+            shorten: False
+            adaptive_width: True
             font_name: 'ArabicFont'
 
 <HistoryRecycleView>:
     viewclass: 'HistoryRecycleItem'
     RecycleBoxLayout:
-        default_size: None, dp(118)
+        default_size: None, dp(122)
         default_size_hint: 1, None
         size_hint_y: None
         height: self.minimum_height
@@ -11420,9 +11427,9 @@ class StockApp(MDApp):
         scroll.add_widget(self.exp_list_layout)
         content.add_widget(scroll)
 
-        total_card = MDCard(orientation='horizontal', size_hint=(1, None), height=dp(46), radius=[12], elevation=0, md_bg_color=(1, 0.95, 0.95, 1), line_color=(0.92, 0.72, 0.72, 1), line_width=1, padding=[dp(14), 0])
-        total_card.add_widget(MDLabel(text='TOTAL DÉPENSES', font_style='Caption', bold=True, theme_text_color='Custom', text_color=(0.75, 0.15, 0.15, 1), valign='middle', size_hint_x=0.45))
-        self.lbl_exp_total = MDLabel(text='0,00 DA', bold=True, font_style='H6', theme_text_color='Custom', text_color=(0.82, 0.1, 0.1, 1), halign='right', valign='middle', size_hint_x=0.55)
+        total_card = MDCard(orientation='horizontal', size_hint=(1, None), height=dp(46), radius=[12], elevation=0, md_bg_color=(1, 0.95, 0.95, 1), line_color=(0.92, 0.72, 0.72, 1), line_width=1, padding=[dp(14), 0], spacing=dp(8))
+        total_card.add_widget(MDLabel(text='TOTAL DÉPENSES', font_style='Caption', bold=True, theme_text_color='Custom', text_color=(0.75, 0.15, 0.15, 1), valign='middle', adaptive_width=True, pos_hint={'center_y': 0.5}))
+        self.lbl_exp_total = MDLabel(text='0,00 DA', bold=True, font_style='H6', font_size='18sp', max_lines=1, shorten=False, theme_text_color='Custom', text_color=(0.82, 0.1, 0.1, 1), halign='right', valign='middle', size_hint_x=1)
         total_card.add_widget(self.lbl_exp_total)
         content.add_widget(total_card)
 
@@ -11514,29 +11521,107 @@ class StockApp(MDApp):
             total += amt
             st = AppConstants.get_expense_style(item.get('category', 'Autre'))
             card = MDCard(
-                orientation='horizontal',
-                padding=[dp(10), dp(10)],
-                spacing=dp(10),
+                orientation='vertical',
+                padding=[dp(12), dp(10)],
+                spacing=dp(6),
                 size_hint_y=None,
-                height=dp(84),
-                radius=[12],
+                adaptive_height=True,
+                radius=[14],
                 md_bg_color=(1, 1, 1, 1),
                 line_color=(0.89, 0.91, 0.94, 1),
                 line_width=1,
                 elevation=0,
             )
-            card.add_widget(self._ui_icon_pill(st['icon'], st['bg'], st['color'], size_dp=40, radius=20, icon_size='22sp'))
 
-            info = MDBoxLayout(orientation='vertical', size_hint_x=1, spacing=dp(2), pos_hint={'center_y': 0.5})
-            info.add_widget(MDLabel(text=f"{item['category']} • {FinancialEngine.format_money(amt)}", font_style='Subtitle2', bold=True, theme_text_color='Primary', shorten=True))
-            info.add_widget(MDLabel(text=self.fix_text(item['description']), font_style='Caption', theme_text_color='Secondary', max_lines=2, shorten=False))
-            info.add_widget(MDLabel(text=str(item['expense_date'])[:16], font_style='Caption', theme_text_color='Hint'))
-            card.add_widget(info)
+            top_row = MDBoxLayout(
+                orientation='horizontal',
+                size_hint_y=None,
+                height=dp(36),
+                spacing=dp(8),
+            )
+            top_row.add_widget(self._ui_icon_pill(st['icon'], st['bg'], st['color'], size_dp=36, radius=18, icon_size='20sp'))
 
-            acts = MDBoxLayout(orientation='horizontal', size_hint=(None, None), size=(dp(74), dp(34)), spacing=dp(6), pos_hint={'center_y': 0.5})
+            lbl_cat = MDLabel(
+                text=self.fix_text(item['category']),
+                font_name='ArabicFont',
+                font_style='Subtitle1',
+                font_size='14.5sp',
+                bold=True,
+                theme_text_color='Primary',
+                halign='left',
+                valign='center',
+                max_lines=1,
+                shorten=True,
+                shorten_from='right',
+                size_hint_x=1,
+            )
+            lbl_cat.bind(size=lambda inst, val: setattr(inst, 'text_size', val))
+            top_row.add_widget(lbl_cat)
+
+            acts = MDBoxLayout(
+                orientation='horizontal',
+                size_hint=(None, None),
+                size=(dp(74), dp(34)),
+                spacing=dp(6),
+                pos_hint={'center_y': 0.5},
+            )
             acts.add_widget(self._ui_icon_pill('pencil-outline', (0.91, 0.95, 1, 1), (0.08, 0.45, 0.82, 1), on_release=lambda x, i=item: [self.history_exp_dialog.dismiss(), self.open_add_expense_dialog(edit_data=i)], size_dp=34, icon_size='18sp'))
             acts.add_widget(self._ui_icon_pill('trash-can-outline', (1, 0.93, 0.93, 1), (0.82, 0.12, 0.12, 1), on_release=lambda x, eid=item['id']: self.confirm_delete_expense(eid), size_dp=34, icon_size='18sp'))
-            card.add_widget(acts)
+            top_row.add_widget(acts)
+            card.add_widget(top_row)
+
+            lbl_desc = self._ui_wrap_label(
+                self.fix_text(item['description']),
+                font_style='Caption',
+                theme_color='Secondary',
+                min_h=18,
+            )
+            lbl_desc.font_size = '13sp'
+            card.add_widget(lbl_desc)
+
+            bottom_row = MDBoxLayout(
+                orientation='horizontal',
+                size_hint_y=None,
+                height=dp(26),
+                spacing=dp(8),
+            )
+            rec_by = str(item.get('recorded_by') or '').strip()
+            meta_txt = f"{str(item['expense_date'])[:16]} | {self.fix_text(rec_by)}" if rec_by else str(item['expense_date'])[:16]
+            lbl_meta = MDLabel(
+                text=meta_txt,
+                font_name='ArabicFont',
+                font_style='Caption',
+                font_size='11.5sp',
+                theme_text_color='Hint',
+                halign='left',
+                valign='center',
+                max_lines=1,
+                shorten=True,
+                shorten_from='right',
+                size_hint_x=1,
+            )
+            lbl_meta.bind(size=lambda inst, val: setattr(inst, 'text_size', val))
+
+            lbl_amt = MDLabel(
+                text=FinancialEngine.format_money(amt),
+                font_name='ArabicFont',
+                font_style='Subtitle1',
+                font_size='15.5sp',
+                bold=True,
+                theme_text_color='Custom',
+                text_color=(0.82, 0.12, 0.12, 1),
+                halign='right',
+                valign='center',
+                max_lines=1,
+                shorten=False,
+                adaptive_width=True,
+            )
+            lbl_amt.texture_update()
+            lbl_amt.width = max(dp(1), lbl_amt.texture_size[0] + dp(2))
+            bottom_row.add_widget(lbl_meta)
+            bottom_row.add_widget(lbl_amt)
+            card.add_widget(bottom_row)
+
             self.exp_list_layout.add_widget(card)
 
         self.lbl_exp_total.text = FinancialEngine.format_money(total)
@@ -14015,7 +14100,7 @@ class StockApp(MDApp):
             orientation='vertical',
             spacing=dp(10),
             size_hint_y=None,
-            height=min(dp(440) if self.is_seller_mode else dp(595), Window.height * 0.82),
+            height=min(dp(520) if self.is_seller_mode else dp(595), Window.height * 0.82),
             padding=[0, dp(2), 0, 0],
         )
         scroll_view = MDScrollView(size_hint_y=1, bar_width=dp(3))
@@ -14184,29 +14269,38 @@ class StockApp(MDApp):
             )
         content.add_widget(sec_card)
 
-        update_card = MDCard(
+        about_card = _make_section_card()
+        _add_card_header(about_card, 'information-outline', 'À PROPOS')
+        about_row = MDBoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, adaptive_height=True, padding=[dp(4), dp(2), dp(4), dp(2)])
+        about_row.add_widget(self._ui_icon_pill('store-check', (0.09, 0.44, 0.84, 0.12), (0.09, 0.44, 0.84, 1), size_dp=40, icon_size='21sp'))
+        about_txt = MDBoxLayout(orientation='vertical', size_hint_x=1, size_hint_y=None, adaptive_height=True, spacing=dp(2), pos_hint={'center_y': 0.5})
+        about_txt.add_widget(self._ui_wrap_label(f'{AppConstants.APP_NAME} • v{AppConstants.APP_VERSION}', font_style='Subtitle2', bold=True, theme_color='Primary', min_h=20))
+        about_txt.add_widget(self._ui_wrap_label(f'© {AppConstants.COPYRIGHT_YEAR} • Tous droits réservés', font_style='Caption', theme_color='Secondary', min_h=16))
+        about_row.add_widget(about_txt)
+        about_card.add_widget(about_row)
+        about_card.add_widget(MDSeparator(height=dp(1), color=(0.9, 0.91, 0.94, 1)))
+        dev_row = MDBoxLayout(orientation='horizontal', spacing=dp(8), size_hint_y=None, adaptive_height=True, padding=[dp(6), dp(2), dp(4), dp(2)])
+        dev_row.add_widget(MDIcon(icon='code-tags', theme_text_color='Custom', text_color=(0.09, 0.44, 0.84, 1), font_size='18sp', size_hint=(None, None), size=(dp(20), dp(20)), pos_hint={'center_y': 0.5}))
+        dev_row.add_widget(self._ui_wrap_label('Développeur : R.SEIFEDDINE', font_style='Caption', bold=True, theme_color='Custom', text_color=(0.14, 0.22, 0.36, 1), min_h=18))
+        about_card.add_widget(dev_row)
+        about_card.add_widget(MDSeparator(height=dp(1), color=(0.9, 0.91, 0.94, 1)))
+        btn_update = MDCard(
             orientation='horizontal',
-            padding=[dp(12), dp(10)],
-            spacing=dp(12),
-            size_hint_y=None,
-            height=dp(60),
-            radius=[14],
-            elevation=0,
-            md_bg_color=(0.92, 0.97, 0.97, 1),
-            line_color=(0.76, 0.89, 0.89, 1),
-            line_width=1,
+            size_hint=(1, None),
+            height=dp(44),
+            radius=[11],
+            elevation=1,
+            md_bg_color=(0.06, 0.50, 0.56, 1),
             ripple_behavior=True,
+            padding=[dp(12), 0, dp(12), 0],
+            spacing=dp(8),
             on_release=lambda x: [self.settings_menu_dialog.dismiss(), webbrowser.open('https://mobile.magpro-soft.com/')],
         )
-        update_card.add_widget(self._ui_icon_pill('cloud-download', (0.08, 0.55, 0.55, 0.14), (0.08, 0.55, 0.55, 1), size_dp=38, icon_size='22sp'))
-
-        upd_txt = MDBoxLayout(orientation='vertical', size_hint_x=1, size_hint_y=None, adaptive_height=True, pos_hint={'center_y': 0.5}, spacing=dp(2))
-        upd_txt.add_widget(self._ui_wrap_label("Mise à jour de l'application", font_style='Subtitle2', bold=True, theme_color='Primary', min_h=20))
-        upd_txt.add_widget(self._ui_wrap_label(f'Version actuelle : {AppConstants.APP_VERSION} • © {AppConstants.COPYRIGHT_YEAR}', font_style='Caption', theme_color='Secondary', min_h=16))
-        upd_txt.bind(height=lambda inst, val: setattr(update_card, 'height', max(dp(60), val + dp(20))))
-        update_card.add_widget(upd_txt)
-        update_card.add_widget(MDIcon(icon='open-in-new', theme_text_color='Hint', font_size='20sp', size_hint=(None, None), size=(dp(22), dp(22)), pos_hint={'center_y': 0.5}))
-        content.add_widget(update_card)
+        btn_update.add_widget(MDIcon(icon='cloud-download', theme_text_color='Custom', text_color=(1, 1, 1, 1), font_size='19sp', size_hint=(None, None), size=(dp(20), dp(20)), pos_hint={'center_y': 0.5}))
+        btn_update.add_widget(MDLabel(text="Mise à jour de l'application", bold=True, font_size='13.5sp', theme_text_color='Custom', text_color=(1, 1, 1, 1), halign='center', valign='middle', max_lines=1, shorten=True, shorten_from='right', pos_hint={'center_y': 0.5}))
+        btn_update.add_widget(MDIcon(icon='open-in-new', theme_text_color='Custom', text_color=(1, 1, 1, 0.92), font_size='18sp', size_hint=(None, None), size=(dp(19), dp(19)), pos_hint={'center_y': 0.5}))
+        about_card.add_widget(btn_update)
+        content.add_widget(about_card)
 
         scroll_view.add_widget(content)
         wrapper.add_widget(scroll_view)
