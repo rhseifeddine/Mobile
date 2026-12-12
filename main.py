@@ -5075,13 +5075,18 @@ class StockApp(MDApp):
         return self.root_box
 
     def on_start(self):
-        self.request_android_permissions()
+        waiting_storage_perm = self.request_android_permissions()
         if platform == 'android' and ToneGenerator is not None:
             try:
                 self.tone_gen = ToneGenerator(3, 100)
             except Exception:
                 self.tone_gen = None
-        Clock.schedule_once(self._deferred_start, 0.4)
+        Clock.schedule_once(self._deferred_start, 3.0 if waiting_storage_perm else 0.4)
+
+    def on_resume(self):
+        if platform == 'android':
+            Clock.schedule_once(lambda dt: self._recheck_license_after_permissions(), 0.2)
+        return True
 
     def on_stop(self):
         try:
@@ -5119,9 +5124,9 @@ class StockApp(MDApp):
 
     def request_android_permissions(self):
         if platform != 'android':
-            return
+            return False
         try:
-            from android.permissions import Permission, request_permissions
+            from android.permissions import Permission, check_permission, request_permissions
             from jnius import autoclass
 
             version_cls = autoclass('android.os.Build$VERSION')
@@ -5131,13 +5136,38 @@ class StockApp(MDApp):
                 Permission.ACCESS_COARSE_LOCATION,
                 Permission.ACCESS_FINE_LOCATION,
             ]
+            waiting_storage = False
             if version_cls.SDK_INT <= 32:
                 perms.extend([Permission.READ_EXTERNAL_STORAGE, Permission.WRITE_EXTERNAL_STORAGE])
+                if not (
+                    check_permission(Permission.READ_EXTERNAL_STORAGE)
+                    and check_permission(Permission.WRITE_EXTERNAL_STORAGE)
+                ):
+                    waiting_storage = True
             if version_cls.SDK_INT >= 31:
                 perms.extend(['android.permission.BLUETOOTH_CONNECT', 'android.permission.BLUETOOTH_SCAN'])
-            request_permissions(perms, lambda p, r: None)
+            request_permissions(perms, self._on_android_permissions_result)
+            return waiting_storage
         except Exception:
-            pass
+            return False
+
+    def _on_android_permissions_result(self, permissions, grants):
+        Clock.schedule_once(lambda dt: self._on_permissions_main_thread(), 0.05)
+
+    def _on_permissions_main_thread(self):
+        if not getattr(self, '_deferred_started', False):
+            self._deferred_start(0)
+        else:
+            self._recheck_license_after_permissions()
+
+    def _recheck_license_after_permissions(self):
+        act_dlg = getattr(self, 'activation_dialog_ref', None)
+        if not act_dlg or not act_dlg.parent:
+            return
+        status, _ = self.check_license_validity()
+        if status == 'ACTIVATED':
+            self.notify('Licence activée restaurée.', 'success')
+            self.continue_trial(act_dlg)
 
     def play_sound(self, sound_type: str):
         if platform == 'android' and self.tone_gen:
@@ -5280,12 +5310,42 @@ class StockApp(MDApp):
                 return os.path.join(self.user_data_dir, '.magpro_mobile_sys.dat')
         return os.path.join(os.path.expanduser('~'), '.magpro_mobile_sys.dat')
 
+    def _get_android_vault_prefs(self):
+        if platform != 'android':
+            return None
+        try:
+            act = PythonActivity.mActivity if PythonActivity is not None else None
+            if act is None:
+                from jnius import autoclass
+                act = autoclass('org.kivy.android.PythonActivity').mActivity
+            if act is None:
+                return None
+            return act.getSharedPreferences('magpro_mobile_vault', 0)
+        except Exception:
+            return None
+
+    def _get_persistent_paths(self) -> list:
+        paths = []
+        int_path = os.path.join(self.user_data_dir, '.magpro_sys_cache.dat')
+        paths.append(int_path)
+        ext_path = self._get_hidden_sys_file()
+        if ext_path and os.path.abspath(ext_path) != os.path.abspath(int_path):
+            paths.append(ext_path)
+        if platform == 'android':
+            try:
+                from jnius import autoclass
+                env = autoclass('android.os.Environment')
+                dl_dir = env.getExternalStoragePublicDirectory(env.DIRECTORY_DOWNLOADS).getAbsolutePath()
+                dl_path = os.path.join(dl_dir, '.magpro_mobile_sys.dat')
+                if not any(os.path.abspath(p) == os.path.abspath(dl_path) for p in paths):
+                    paths.append(dl_path)
+            except Exception:
+                pass
+        return paths
+
     def load_persistent_data(self) -> dict:
         candidates = []
-        ext_path = self._get_hidden_sys_file()
-        int_path = os.path.join(self.user_data_dir, '.magpro_sys_cache.dat')
-
-        for p in (ext_path, int_path):
+        for p in self._get_persistent_paths():
             if p and os.path.exists(p):
                 try:
                     with open(p, 'r', encoding='utf-8') as f:
@@ -5305,12 +5365,24 @@ class StockApp(MDApp):
             except Exception:
                 pass
 
+        prefs = self._get_android_vault_prefs()
+        if prefs is not None:
+            try:
+                raw_sp = prefs.getString('sys_data_json', '')
+                if raw_sp:
+                    d_sp = json.loads(str(raw_sp))
+                    if isinstance(d_sp, dict):
+                        candidates.append(d_sp)
+            except Exception:
+                pass
+
         if not candidates:
-            return {'trial_start': None, 'attempts': 0}
+            return {'trial_start': None, 'attempts': 0, 'activ_key': ''}
 
         earliest_dt = None
         earliest_str = None
         max_attempts = 0
+        activ_key = ''
         for c in candidates:
             try:
                 max_attempts = max(max_attempts, int(c.get('attempts', 0) or 0))
@@ -5324,45 +5396,173 @@ class StockApp(MDApp):
                         earliest_dt = dt_obj
                         earliest_str = dt_obj.strftime('%Y-%m-%d %H:%M:%S')
                 except Exception:
-                    pass
+                    if not earliest_str:
+                        earliest_str = ts_str
+            if not activ_key and c.get('activ_key'):
+                activ_key = str(c.get('activ_key', '') or '').strip().lower()
 
-        merged = {'trial_start': earliest_str, 'attempts': max_attempts}
-        if len(candidates) < 3 and earliest_str is not None:
+        merged = {'trial_start': earliest_str, 'attempts': max_attempts, 'activ_key': activ_key}
+        if len(candidates) < 4 and (earliest_str is not None or activ_key):
             self.save_persistent_data(merged)
         return merged
 
     def save_persistent_data(self, data: dict):
-        ext_path = self._get_hidden_sys_file()
-        int_path = os.path.join(self.user_data_dir, '.magpro_sys_cache.dat')
+        merged_trial = data.get('trial_start')
+        merged_attempts = int(data.get('attempts', 0) or 0)
+        merged_key = str(data.get('activ_key', '') or '').strip().lower()
 
-        for p in (ext_path, int_path):
+        existing_sources = []
+        for p in self._get_persistent_paths():
+            if p and os.path.exists(p):
+                try:
+                    with open(p, 'r', encoding='utf-8') as f:
+                        d = json.load(f)
+                        if isinstance(d, dict):
+                            existing_sources.append(d)
+                except Exception:
+                    pass
+
+        if getattr(self, 'db', None):
+            try:
+                raw_db = self.db.get_setting('sys_trial_state', '')
+                if raw_db:
+                    d_db = json.loads(raw_db)
+                    if isinstance(d_db, dict):
+                        existing_sources.append(d_db)
+            except Exception:
+                pass
+
+        prefs = self._get_android_vault_prefs()
+        if prefs is not None:
+            try:
+                raw_sp = prefs.getString('sys_data_json', '')
+                if raw_sp:
+                    d_sp = json.loads(str(raw_sp))
+                    if isinstance(d_sp, dict):
+                        existing_sources.append(d_sp)
+            except Exception:
+                pass
+
+        earliest_dt = None
+        if merged_trial:
+            try:
+                earliest_dt = datetime.strptime(str(merged_trial).strip()[:19], '%Y-%m-%d %H:%M:%S')
+                merged_trial = earliest_dt.strftime('%Y-%m-%d %H:%M:%S')
+            except Exception:
+                pass
+
+        for src in existing_sources:
+            ts_str = src.get('trial_start')
+            if ts_str:
+                try:
+                    dt_obj = datetime.strptime(str(ts_str).strip()[:19], '%Y-%m-%d %H:%M:%S')
+                    if earliest_dt is None or dt_obj < earliest_dt:
+                        earliest_dt = dt_obj
+                        merged_trial = dt_obj.strftime('%Y-%m-%d %H:%M:%S')
+                except Exception:
+                    if not merged_trial:
+                        merged_trial = ts_str
+            try:
+                att = int(src.get('attempts', 0) or 0)
+                if att > merged_attempts:
+                    merged_attempts = att
+            except Exception:
+                pass
+            if not merged_key and src.get('activ_key'):
+                merged_key = str(src.get('activ_key', '') or '').strip().lower()
+
+        payload = {
+            'trial_start': merged_trial,
+            'attempts': merged_attempts,
+            'activ_key': merged_key,
+        }
+        payload_str = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
+        for p in self._get_persistent_paths():
             if not p:
                 continue
             try:
+                if os.path.exists(p):
+                    try:
+                        with open(p, 'r', encoding='utf-8') as f:
+                            if json.load(f) == payload:
+                                continue
+                    except Exception:
+                        pass
                 parent = os.path.dirname(p)
                 if parent:
                     os.makedirs(parent, exist_ok=True)
-                with open(p, 'w', encoding='utf-8') as f:
-                    json.dump(data, f)
+                tmp_p = f'{p}.tmp.{os.getpid()}.{threading.get_ident()}'
+                with open(tmp_p, 'w', encoding='utf-8') as f:
+                    f.write(payload_str)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_p, p)
             except Exception:
                 pass
 
         if getattr(self, 'db', None):
             try:
-                self.db.set_setting('sys_trial_state', json.dumps(data))
+                if self.db.get_setting('sys_trial_state', '') != payload_str:
+                    self.db.set_setting('sys_trial_state', payload_str)
+            except Exception:
+                pass
+
+        if prefs is not None:
+            try:
+                cur_sp = str(prefs.getString('sys_data_json', '') or '')
+                if cur_sp != payload_str:
+                    editor = prefs.edit()
+                    editor.putString('sys_data_json', payload_str)
+                    editor.commit()
             except Exception:
                 pass
 
     def check_license_validity(self) -> tuple:
         try:
-            stored_key = self.db.get_setting('license_key')
             device_id = self.get_device_id()
-            expected_key = hashlib.sha256(f'magpro_mobile_v6_{device_id}_secure_key'.encode()).hexdigest()
-            if stored_key and stored_key == expected_key:
+            expected_key = hashlib.sha256(f'magpro_mobile_v6_{device_id}_secure_key'.encode()).hexdigest().lower()
+
+            stored_key = str(self.db.get_setting('license_key', '') or '').strip().lower()
+            p_data = self.load_persistent_data()
+            backup_key = str(p_data.get('activ_key', '') or '').strip().lower()
+
+            sp_key = ''
+            prefs = self._get_android_vault_prefs()
+            if prefs is not None:
+                try:
+                    sp_key = str(prefs.getString('license_activ_key', '') or '').strip().lower()
+                except Exception:
+                    sp_key = ''
+
+            if expected_key in (stored_key, backup_key, sp_key):
+                if stored_key != expected_key:
+                    self.db.set_setting('license_key', expected_key)
+                missing_ext = False
+                for p in self._get_persistent_paths():
+                    val_k = ''
+                    if p and os.path.exists(p):
+                        try:
+                            with open(p, 'r', encoding='utf-8') as f:
+                                val_k = str((json.load(f) or {}).get('activ_key', '') or '').strip().lower()
+                        except Exception:
+                            val_k = ''
+                    if val_k != expected_key:
+                        missing_ext = True
+                        break
+                if backup_key != expected_key or missing_ext:
+                    p_data['activ_key'] = expected_key
+                    self.save_persistent_data(p_data)
+                if prefs is not None and sp_key != expected_key:
+                    try:
+                        editor = prefs.edit()
+                        editor.putString('license_activ_key', expected_key)
+                        editor.commit()
+                    except Exception:
+                        pass
                 return 'ACTIVATED', 0
 
             now = datetime.now()
-            p_data = self.load_persistent_data()
             install_str = p_data.get('trial_start')
             if not install_str:
                 install_str = now.strftime('%Y-%m-%d %H:%M:%S')
@@ -5382,6 +5582,9 @@ class StockApp(MDApp):
             return 'EXPIRED', 0
 
     def _deferred_start(self, dt):
+        if getattr(self, '_deferred_started', False):
+            return
+        self._deferred_started = True
         status, days_left = self.check_license_validity()
         if status in ('EXPIRED', 'TAMPERED'):
             self.show_activation_dialog(trial_expired=True)
@@ -5404,9 +5607,20 @@ class StockApp(MDApp):
 
     def validate_activation(self, key_input: str, dialog_ref):
         device_id = self.get_device_id()
-        expected = hashlib.sha256(f'magpro_mobile_v6_{device_id}_secure_key'.encode()).hexdigest()
+        expected = hashlib.sha256(f'magpro_mobile_v6_{device_id}_secure_key'.encode()).hexdigest().lower()
         if str(key_input or '').strip().lower() == expected:
             self.db.set_setting('license_key', expected)
+            p_data = self.load_persistent_data()
+            p_data['activ_key'] = expected
+            self.save_persistent_data(p_data)
+            prefs = self._get_android_vault_prefs()
+            if prefs is not None:
+                try:
+                    editor = prefs.edit()
+                    editor.putString('license_activ_key', expected)
+                    editor.commit()
+                except Exception:
+                    pass
             self.notify('Activation réussie ! Bienvenue.', 'success')
             if dialog_ref:
                 dialog_ref.dismiss()
