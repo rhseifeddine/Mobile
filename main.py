@@ -163,7 +163,6 @@ def ar_visual(text, shaper=None) -> str:
 
 # ========================= 2. CONSTANTES UNIQUES ================================
 
-
 class AppConstants:
     APP_NAME = 'MagPro Mobile'
     APP_VERSION = '8.1.0'
